@@ -153,15 +153,16 @@ class KasirApp(App):
     title = "Kasir Terminal"
 
     def build(self):
-        self.riwayat = ""          # semua teks yang sudah tampil di terminal
+        self.riwayat = "[Ketuk layar untuk membuka keyboard]\n"  # teks terminal
         self.kursor = "_"
 
         # Kolom input asli disembunyikan: hanya dipakai untuk memanggil keyboard.
         # Apa yang diketik langsung ditampilkan di baris terakhir terminal.
         self.inp = TextInput(multiline=False, write_tab=False,
-                             keyboard_suggestions=False,
+                             keyboard_suggestions=False, text_validate_unfocus=False,
                              size_hint=(None, None), size=(1, 1), opacity=0)
-        self.inp.bind(text=self.segarkan, on_text_validate=self.kirim)
+        self.inp.bind(text=self.segarkan, on_text_validate=self.kirim,
+                      focus=self.atur_anchor)
 
         self.out = Label(text="", font_name=FONT, font_size="14sp",
                          size_hint_y=None, halign="left", valign="top",
@@ -170,7 +171,7 @@ class KasirApp(App):
                       texture_size=lambda w, v: setattr(w, "height", v[1]))
 
         # Teks selalu menempel di bawah, tepat di atas keyboard
-        self.wadah = AnchorLayout(anchor_x="left", anchor_y="bottom",
+        self.wadah = AnchorLayout(anchor_x="left", anchor_y="top",
                                   size_hint_y=None)
         self.wadah.add_widget(self.out)
         self.scroll = Layar(self.fokus, bar_width=6, do_scroll_x=False,
@@ -185,14 +186,25 @@ class KasirApp(App):
 
         self.kasir = Kasir(self.tulis)
         Clock.schedule_interval(self.kedip, 0.5)
-        Clock.schedule_once(self.fokus, 0.3)
         return root
 
     def atur_tinggi(self, *_):
         self.wadah.height = max(self.out.height, self.scroll.height)
 
     def fokus(self, *_):
-        self.inp.focus = True
+        """Munculkan keyboard. Bila sudah 'fokus' tapi keyboard tertutup
+        (mis. ditutup tombol back), fokus dilepas dulu lalu dipasang lagi."""
+        if self.inp.focus:
+            self.inp.focus = False
+            Clock.schedule_once(lambda dt: setattr(self.inp, "focus", True), 0.1)
+        else:
+            self.inp.focus = True
+
+    def atur_anchor(self, *_):
+        # Keyboard terbuka: teks menempel di bawah (layar bergeser naik).
+        # Keyboard tertutup: teks mulai dari atas seperti terminal biasa.
+        self.wadah.anchor_y = "bottom" if self.inp.focus else "top"
+        Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.05)
 
     def kedip(self, *_):
         self.kursor = " " if self.kursor == "_" else "_"
@@ -209,7 +221,6 @@ class KasirApp(App):
     def kirim(self, *_):
         teks, self.inp.text = self.inp.text, ""
         self.kasir.proses(teks)
-        Clock.schedule_once(self.fokus, 0.1)
 
 
 if __name__ == "__main__":
