@@ -3,6 +3,7 @@ Konsep: algoritma, percabangan, perulangan, array (list)."""
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.text import LabelBase
+from kivy.core.window import Window
 from kivy.resources import resource_find
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -14,6 +15,9 @@ MONO = resource_find("data/fonts/RobotoMono-Regular.ttf")
 if MONO:
     LabelBase.register(name="Mono", fn_regular=MONO)
 FONT = "Mono" if MONO else "Roboto"
+
+# Saat keyboard muncul, layar mengecil sehingga kolom input tidak tertutup
+Window.softinput_mode = "resize"
 
 
 def rp(n):
@@ -129,12 +133,14 @@ class KasirApp(App):
 
     def build(self):
         root = BoxLayout(orientation="vertical", padding=6, spacing=6)
-        self.scroll = ScrollView(bar_width=6)
+        self.scroll = ScrollView(bar_width=6, do_scroll_x=False,
+                            scroll_type=["bars", "content"])
         self.out = Label(text="", font_name=FONT, font_size="14sp",
                          size_hint_y=None, halign="left", valign="top",
                          color=(0.2, 1, 0.4, 1))
         self.out.bind(width=lambda w, v: setattr(w, "text_size", (v, None)),
-                      texture_size=lambda w, v: setattr(w, "height", v[1]))
+                      texture_size=self.atur_tinggi)
+        self.scroll.bind(height=self.atur_tinggi)
         self.scroll.add_widget(self.out)
         root.add_widget(self.scroll)
 
@@ -151,6 +157,9 @@ class KasirApp(App):
         self.kasir = Kasir(self.tulis)
         Clock.schedule_once(lambda dt: setattr(self.inp, "focus", True), 0.3)
         return root
+
+    def atur_tinggi(self, *_):
+        self.out.height = max(self.out.texture_size[1], self.scroll.height)
 
     def tulis(self, s):
         self.out.text += s
