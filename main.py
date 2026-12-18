@@ -4,9 +4,10 @@ from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
+from kivy.metrics import dp
 from kivy.resources import resource_find
-from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.button import Button
+from kivy.uix.anchorlayout import AnchorLayout
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
@@ -16,8 +17,9 @@ if MONO:
     LabelBase.register(name="Mono", fn_regular=MONO)
 FONT = "Mono" if MONO else "Roboto"
 
-# Saat keyboard muncul, layar mengecil sehingga kolom input tidak tertutup
-Window.softinput_mode = "resize"
+# Android (SDL2) tidak mendukung "resize". Mode "pan" menggeser layar ke atas
+# sebesar tinggi keyboard, jadi baris terakhir terminal tidak tertutup.
+Window.softinput_mode = "pan"
 
 
 def rp(n):
@@ -52,10 +54,10 @@ class Kasir:
         return t
 
     def daftar(self):
-        s = "No | Item".ljust(18) + "| Qty | Harga".ljust(14) + "| Subtotal\n"
+        s = "No | Item".ljust(18) + "| Qty | Harga".ljust(21) + "| Subtotal\n"
         for i, (nama, harga, qty) in enumerate(self.keranjang, 1):
             s += f"{i} | {nama[:12]}".ljust(18) + f"| {qty}".ljust(6) \
-                 + f"| {rp(harga)}".ljust(12) + f"| {rp(harga * qty)}\n"
+                 + f"| {rp(harga)}".ljust(15) + f"| {rp(harga * qty)}\n"
         s += f"Total Bayar: {rp(self.total())}\n"
         return s
 
@@ -128,47 +130,86 @@ class Kasir:
             self.menu()
 
 
+class Layar(ScrollView):
+    """ScrollView yang memanggil `ketuk` bila disentuh singkat (bukan digeser)."""
+
+    def __init__(self, ketuk, **kw):
+        super().__init__(**kw)
+        self.ketuk = ketuk
+
+    def on_touch_down(self, t):
+        if self.collide_point(*t.pos):
+            t.ud["awal"] = t.pos
+        return super().on_touch_down(t)
+
+    def on_touch_up(self, t):
+        awal = t.ud.get("awal")
+        if awal and abs(t.x - awal[0]) < dp(10) and abs(t.y - awal[1]) < dp(10):
+            self.ketuk()
+        return super().on_touch_up(t)
+
+
 class KasirApp(App):
     title = "Kasir Terminal"
 
     def build(self):
-        root = BoxLayout(orientation="vertical", padding=6, spacing=6)
-        self.scroll = ScrollView(bar_width=6, do_scroll_x=False,
-                            scroll_type=["bars", "content"])
+        self.riwayat = ""          # semua teks yang sudah tampil di terminal
+        self.kursor = "_"
+
+        # Kolom input asli disembunyikan: hanya dipakai untuk memanggil keyboard.
+        # Apa yang diketik langsung ditampilkan di baris terakhir terminal.
+        self.inp = TextInput(multiline=False, write_tab=False,
+                             keyboard_suggestions=False,
+                             size_hint=(None, None), size=(1, 1), opacity=0)
+        self.inp.bind(text=self.segarkan, on_text_validate=self.kirim)
+
         self.out = Label(text="", font_name=FONT, font_size="14sp",
                          size_hint_y=None, halign="left", valign="top",
                          color=(0.2, 1, 0.4, 1))
         self.out.bind(width=lambda w, v: setattr(w, "text_size", (v, None)),
-                      texture_size=self.atur_tinggi)
-        self.scroll.bind(height=self.atur_tinggi)
-        self.scroll.add_widget(self.out)
-        root.add_widget(self.scroll)
+                      texture_size=lambda w, v: setattr(w, "height", v[1]))
 
-        bar = BoxLayout(size_hint_y=None, height="48dp", spacing=6)
-        self.inp = TextInput(multiline=False, font_name=FONT, font_size="16sp",
-                             write_tab=False)
-        self.inp.bind(on_text_validate=self.kirim)
-        btn = Button(text="Enter", size_hint_x=0.25)
-        btn.bind(on_release=self.kirim)
-        bar.add_widget(self.inp)
-        bar.add_widget(btn)
-        root.add_widget(bar)
+        # Teks selalu menempel di bawah, tepat di atas keyboard
+        self.wadah = AnchorLayout(anchor_x="left", anchor_y="bottom",
+                                  size_hint_y=None)
+        self.wadah.add_widget(self.out)
+        self.scroll = Layar(self.fokus, bar_width=6, do_scroll_x=False,
+                            scroll_type=["bars", "content"])
+        self.scroll.add_widget(self.wadah)
+        self.scroll.bind(height=self.atur_tinggi)
+        self.out.bind(height=self.atur_tinggi)
+
+        root = FloatLayout()
+        root.add_widget(self.scroll)
+        root.add_widget(self.inp)
 
         self.kasir = Kasir(self.tulis)
-        Clock.schedule_once(lambda dt: setattr(self.inp, "focus", True), 0.3)
+        Clock.schedule_interval(self.kedip, 0.5)
+        Clock.schedule_once(self.fokus, 0.3)
         return root
 
     def atur_tinggi(self, *_):
-        self.out.height = max(self.out.texture_size[1], self.scroll.height)
+        self.wadah.height = max(self.out.height, self.scroll.height)
+
+    def fokus(self, *_):
+        self.inp.focus = True
+
+    def kedip(self, *_):
+        self.kursor = " " if self.kursor == "_" else "_"
+        self.segarkan()
+
+    def segarkan(self, *_):
+        self.out.text = self.riwayat + self.inp.text + self.kursor
+        Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.05)
 
     def tulis(self, s):
-        self.out.text += s
-        Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.05)
+        self.riwayat += s
+        self.segarkan()
 
     def kirim(self, *_):
         teks, self.inp.text = self.inp.text, ""
         self.kasir.proses(teks)
-        Clock.schedule_once(lambda dt: setattr(self.inp, "focus", True), 0.1)
+        Clock.schedule_once(self.fokus, 0.1)
 
 
 if __name__ == "__main__":
